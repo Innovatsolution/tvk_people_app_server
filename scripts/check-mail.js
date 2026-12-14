@@ -42,7 +42,11 @@ if (m.transport === 'relay') {
   else if (!/^re_[A-Za-z0-9_-]{10,}$/.test(m.resendApiKey)) {
     bad('RESEND_API_KEY does not look like a Resend key (they start with re_) - check for spaces, quotes or a half-copied value'); problems += 1
   } else ok('RESEND_API_KEY looks right')
-  ok(`RESEND_FROM = ${m.resendFrom}`)
+  if (m.resendFromProblem) { bad(m.resendFromProblem); problems += 1 }
+  else {
+    ok(`RESEND_FROM = ${m.resendFrom}`)
+    if (m.resendFromNote) note(m.resendFromNote)
+  }
   if (/@resend\.dev>?$/i.test(m.resendFrom)) {
     note("That is Resend's TEST sender: it can only email the Resend account's own address. To email the office")
     note('addresses and customers, verify your domain in Resend and set RESEND_FROM=TVK Complaints <complaints@yourdomain.com>.')

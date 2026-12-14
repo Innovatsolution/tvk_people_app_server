@@ -1,4 +1,6 @@
 import { buildSteps } from './statusSteps.js'
+import { getBeforeImages, getAfterImages } from './imageProcessor.js'
+import { canGiveFeedback } from './feedbackRules.js'
 
 function formatListDate(date) {
   if (!date) return null
@@ -8,7 +10,9 @@ function formatListDate(date) {
   return `${datePart} · ${timePart}`
 }
 
-export function mapComplaint(complaint) {
+// opts.allImages=false (admin list): only the first photo + a count, to keep the list response small.
+export function mapComplaint(complaint, opts = {}) {
+  const allImages = opts.allImages !== false
   const {
     displayId,
     category,
@@ -18,10 +22,13 @@ export function mapComplaint(complaint) {
     status,
     createdAt,
     statusTimestamps,
-    beforeImageBase64,
-    afterImageBase64,
     rejectReason,
+    completionMessage,
+    feedback,
+    feedbackAt,
   } = complaint
+  const before = getBeforeImages(complaint)
+  const after = getAfterImages(complaint)
 
   return {
     id: displayId,
@@ -31,12 +38,21 @@ export function mapComplaint(complaint) {
     location: ward,
     date: formatListDate(createdAt),
     status,
-    hasBeforeImage: Boolean(beforeImageBase64),
-    hasAfterImage: Boolean(afterImageBase64),
+    hasBeforeImage: before.length > 0,
+    hasAfterImage: after.length > 0,
     // Already a data: URI (see utils/imageProcessor.js) - usable directly as an <img> src.
-    beforeImageUrl: beforeImageBase64 || null,
-    afterImageUrl: afterImageBase64 || null,
+    beforeImageUrl: before[0] || null, // first photo (unchanged field for old clients)
+    beforeImageUrls: allImages ? before : before.slice(0, 1), // list of photos
+    beforeImageCount: before.length,
+    afterImageUrl: after[0] || null, // first photo (unchanged field for old clients)
+    afterImageUrls: allImages ? after : after.slice(0, 1),
+    afterImageCount: after.length,
     rejectReason: rejectReason || null,
+    completionMessage: completionMessage || null,
+    // Citizen feedback after completion: empty (null) until the citizen sends it; older documents simply lack the field.
+    feedback: String(feedback || '').trim() || null,
+    feedbackDate: formatListDate(feedbackAt),
+    canGiveFeedback: canGiveFeedback(complaint),
     steps: buildSteps(status, statusTimestamps),
   }
 }

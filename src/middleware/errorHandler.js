@@ -10,7 +10,7 @@ export function notFoundHandler(req, res) {
 // translate the common ones to a clear 400 instead of falling through to 500.
 function multerMessage(err) {
   if (err.code === 'LIMIT_FILE_SIZE') return 'That file is too large. Please choose a smaller photo.'
-  if (err.code === 'LIMIT_UNEXPECTED_FILE') return 'Unexpected file field.'
+  if (err.code === 'LIMIT_UNEXPECTED_FILE') return 'Too many photos, or an unexpected file. You can attach up to 5 photos.'
   return err.message || 'File upload failed.'
 }
 

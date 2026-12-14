@@ -254,7 +254,17 @@ export function explainMailError(err, config = env.mail) {
   }
   if (code === 'ERESEND_RATE') return 'Resend says we are sending too fast - the server retries automatically.'
   if (code === 'ERESEND_INVALID') {
-    return `Resend did not accept the email (${String(err.message).replace(/^Resend refused: /, '')}). Check RESEND_FROM and the addresses in MAIL_TO.`
+    const detail = String(err.message).replace(/^Resend refused: /, '').replace(/\.+$/, '')
+    if (/`from`/i.test(detail)) {
+      return (
+        'The sender address (RESEND_FROM) is not valid. It must look like TVK Complaints <complaints@yourdomain.com> or ' +
+        'complaints@yourdomain.com - with no quotes around the whole value and no extra words. In the Render dashboard type the value without quotes.'
+      )
+    }
+    if (/`(to|cc|bcc)`/i.test(detail)) {
+      return "One of the recipient addresses is not valid - check the addresses in MAIL_TO (and the citizen's email in their profile)."
+    }
+    return `Resend did not accept the email (${detail}). Check RESEND_FROM and the addresses in MAIL_TO.`
   }
   if (config?.transport === 'resend' && ['ETIMEDOUT', 'ECONNECTION'].includes(code)) {
     return "Could not reach api.resend.com - check the server's internet access."

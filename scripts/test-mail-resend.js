@@ -58,6 +58,8 @@ const server = http.createServer((req, res) => {
       if (!body.from || !Array.isArray(body.to) || !body.to.length || !body.subject) return err(422, 'missing_required_field', 'The request body is missing one or more required fields.')
       if (body.to.some((a) => !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(a))) return err(422, 'validation_error', 'Invalid `to` field. The email address needs to follow the `email@example.com` or `Name <email@example.com>` format.')
 
+      const ADDR = '[^\\s@<>",;]+@[^\\s@<>",;]+\\.[^\\s@<>",;]+'
+      if (!new RegExp(`^(?:${ADDR}|[^<>]*<${ADDR}>)$`).test(body.from)) return err(422, 'validation_error', 'Invalid `from` field. The email address needs to follow the `email@example.com` or `Name <email@example.com>` format.')
       const fromAddr = (/<([^>]+)>/.exec(body.from)?.[1] || body.from).toLowerCase()
       const fromDomain = fromAddr.split('@')[1]
       if (fromDomain === 'resend.dev') {
@@ -243,6 +245,105 @@ test('plan-limit advice tells you each recipient counts and when the daily limit
   assert.match(advice, /100 emails a day/)
   assert.match(advice, /each recipient/)
   assert.match(advice, /midnight UTC/)
+})
+
+// ============================ a malformed RESEND_FROM (the real-life log line) =
+test('a malformed sender is explained as a sender problem - once, in plain words, without repeating itself', async () => {
+  reset(); const { calls, log } = silent()
+  const bad = config({ resendFrom: '"TVK Complaints <onboarding@resend.dev>"' }) // quotes around the whole value, as typed into a dashboard
+  const err = await failsWith(createMailer(bad).send(msg()))
+  assert.equal(err.code, 'ERESEND_INVALID'); assert.equal(err.permanent, true)
+  const advice = explainMailError(err, bad)
+  assert.match(advice, /RESEND_FROM/); assert.match(advice, /no quotes/i)
+  assert.equal(advice.includes('Invalid `from`'), false, 'the advice does not just parrot Resend\'s sentence')
+
+  const { notify } = createComplaintNotifier({ mailer: createMailer(bad), log, retryDelaysMs: [] })
+  await notify(args('citizen@example.com'))
+  assert.equal(calls.error.length, 2, 'one line for the office, one for the citizen')
+  for (const line of calls.error) {
+    assert.equal(line.includes('..'), false, 'no double full stop')
+    assert.equal((line.match(/Invalid `from` field/g) || []).length, 1, 'the Resend sentence appears once, not twice')
+    assert.match(line, /RESEND_FROM/)
+  }
+})
+
+test('a bad recipient address gets its own advice (MAIL_TO / the citizen\'s profile), not the sender advice', async () => {
+  reset()
+  const err = await failsWith(createMailer(config({ to: 'not-an-email' })).send(msg()))
+  const advice = explainMailError(err, config())
+  assert.match(advice, /MAIL_TO/); assert.equal(advice.includes('RESEND_FROM'), false)
+})
+
+test('config: the usual ways of mistyping RESEND_FROM are cleaned up automatically', async () => {
+  const loadMail = async (vars, tag) => {
+    const saved = {}
+    for (const k of Object.keys(vars)) { saved[k] = process.env[k]; process.env[k] = vars[k] }
+    try { return (await import(`../src/config/env.js?${tag}`)).env.mail } finally { for (const k of Object.keys(vars)) saved[k] === undefined ? delete process.env[k] : (process.env[k] = saved[k]) }
+  }
+  const base = { RESEND_API_KEY: 're_abc1234567890', MAIL_TO: 'a@x.com' }
+  const good = [
+    ['"TVK Complaints <onboarding@resend.dev>"', 'TVK Complaints <onboarding@resend.dev>', 'straight quotes around the whole value'],
+    ["'complaints@tvk-demo.org'", 'complaints@tvk-demo.org', 'single quotes'],
+    ['“TVK <complaints@tvk-demo.org>”', 'TVK <complaints@tvk-demo.org>', 'curly quotes'],
+    ['  complaints@tvk-demo.org  ', 'complaints@tvk-demo.org', 'stray spaces'],
+    ['TVK Complaints <complaints@tvk-demo.org>\n', 'TVK Complaints <complaints@tvk-demo.org>', 'trailing line break'],
+    ['RESEND_FROM=TVK <complaints@tvk-demo.org>', 'TVK <complaints@tvk-demo.org>', 'the whole NAME=value line pasted'],
+    ['TVK Complaints <complaints@tvk-demo.org>', 'TVK Complaints <complaints@tvk-demo.org>', 'already fine'],
+  ]
+  for (const [typed, expected, label] of good) {
+    const m = await loadMail({ ...base, RESEND_FROM: typed }, `from-good-${label.replace(/\W+/g, '-')}`)
+    assert.equal(m.resendFrom, expected, label)
+    assert.equal(m.resendFromProblem, '', label)
+    assert.equal(m.enabled, true, label)
+  }
+  const bad = [
+    ['TVK Complaints onboarding@resend.dev', 'no angle brackets around the address'],
+    ['TVK Complaints <onboarding@resend.dev', 'missing the closing >'],
+    ['onboarding', 'not an address at all'],
+    ['TVK <a@b.co>, other <c@d.co>', 'two addresses'],
+  ]
+  for (const [typed, label] of bad) {
+    const m = await loadMail({ ...base, RESEND_FROM: typed }, `from-bad-${label.replace(/\W+/g, '-')}`)
+    assert.notEqual(m.resendFromProblem, '', label)
+    assert.equal(m.enabled, false, `${label}: email stays off instead of failing on every send`)
+    assert.ok(m.resendFromProblem.includes(JSON.stringify(typed)), `${label}: shows exactly what was received`)
+    assert.match(m.resendFromProblem, /no quotes/)
+  }
+  const unset = await loadMail({ ...base }, 'from-unset')
+  assert.equal(unset.resendFrom, 'TVK Complaints <onboarding@resend.dev>'); assert.equal(unset.resendFromProblem, '')
+})
+
+test('config: a domain-only RESEND_FROM (what you get after adding a domain in Resend) is completed as complaints@<domain>, with a note', async () => {
+  const loadMail = async (vars, tag) => {
+    const saved = {}
+    for (const k of Object.keys(vars)) { saved[k] = process.env[k]; process.env[k] = vars[k] }
+    try { return (await import(`../src/config/env.js?${tag}`)).env.mail } finally { for (const k of Object.keys(vars)) saved[k] === undefined ? delete process.env[k] : (process.env[k] = saved[k]) }
+  }
+  const base = { RESEND_API_KEY: 're_abc1234567890', MAIL_TO: 'a@x.com' }
+  const cases = [
+    ['TVK Complaints <independentinnovat.in>', 'TVK Complaints <complaints@independentinnovat.in>', 'the exact value from the .env'],
+    ['independentinnovat.in', 'TVK Complaints <complaints@independentinnovat.in>', 'a bare domain gets the default sender name'],
+    ['"TVK Complaints <Independentinnovat.IN>"', 'TVK Complaints <complaints@independentinnovat.in>', 'quotes and capitals'],
+    ['<independentinnovat.in>', 'complaints@independentinnovat.in', 'brackets only'],
+    ['TVK Complaints <mail.independentinnovat.in>', 'TVK Complaints <complaints@mail.independentinnovat.in>', 'a subdomain'],
+    ['TVK Complaints <resend.dev>', 'TVK Complaints <onboarding@resend.dev>', "Resend's test domain uses the only name Resend allows"],
+  ]
+  for (const [typed, expected, label] of cases) {
+    const m = await loadMail({ ...base, RESEND_FROM: typed }, `dom-${label.replace(/\W+/g, '-')}`)
+    assert.equal(m.resendFrom, expected, label)
+    assert.equal(m.resendFromProblem, '', label)
+    assert.equal(m.enabled, true, label)
+    assert.match(m.resendFromNote, /only had the domain/, label)
+    assert.ok(m.resendFromNote.includes(expected), `${label}: the note shows the full address to use`)
+  }
+  // a full address needs no note
+  const full = await loadMail({ ...base, RESEND_FROM: 'TVK Complaints <complaints@independentinnovat.in>' }, 'dom-full')
+  assert.equal(full.resendFromNote, ''); assert.equal(full.resendFrom, 'TVK Complaints <complaints@independentinnovat.in>')
+  // things that are NOT just a domain are still errors, never guessed at
+  for (const typed of ['TVK Complaints independentinnovat.in', 'TVK Complaints <localhost>', 'independentinnovat', 'TVK <a b.in>']) {
+    const m = await loadMail({ ...base, RESEND_FROM: typed }, `dom-bad-${typed.replace(/\W+/g, '-')}`)
+    assert.notEqual(m.resendFromProblem, '', typed); assert.equal(m.enabled, false, typed); assert.equal(m.resendFromNote, '', typed)
+  }
 })
 
 // ============================ pacing =========================================

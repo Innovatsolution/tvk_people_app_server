@@ -4,10 +4,10 @@ import { listAllComplaints, findComplaintByDisplayId } from '../repositories/com
 import { findUsersByIds } from '../repositories/user.repository.js'
 import { mapComplaint } from '../utils/mapComplaint.js'
 
-function attachRequester(complaint, usersById) {
+function attachRequester(complaint, usersById, opts) {
   const requester = usersById.get(complaint.userId)
   return {
-    ...mapComplaint(complaint),
+    ...mapComplaint(complaint, opts),
     requester: requester
       ? { id: requester.id, username: requester.username, mobile: requester.mobile }
       : null,
@@ -20,7 +20,7 @@ export const listComplaintsForAdmin = asyncHandler(async (req, res) => {
   const complaints = await listAllComplaints({ statusFilter: status, category, search })
 
   const usersById = await findUsersByIds(complaints.map((c) => c.userId))
-  const enriched = complaints.map((c) => attachRequester(c, usersById))
+  const enriched = complaints.map((c) => attachRequester(c, usersById, { allImages: false }))
 
   res.json({ complaints: enriched })
 })

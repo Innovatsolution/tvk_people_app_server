@@ -12,6 +12,41 @@ function required(name) {
   return value
 }
 
+// ---- sender address (RESEND_FROM) ------------------------------------------------
+// Resend only accepts `email@example.com` or `Name <email@example.com>`. Typing it into a hosting
+// dashboard goes wrong in a few predictable ways, so clean those up before deciding it is invalid.
+const ADDRESS = '[^\\s@<>",;]+@[^\\s@<>",;]+\\.[^\\s@<>",;]+'
+const SENDER_RE = new RegExp(`^(?:${ADDRESS}|[^<>]*<${ADDRESS}>)$`)
+
+function cleanSender(raw) {
+  let v = String(raw ?? '').replace(/[\r\n]+/g, ' ').trim()
+  v = v.replace(/^RESEND_FROM\s*=\s*/i, '') // the whole "NAME=value" line pasted into the value box
+  // quotes around the whole value (straight or curly) are not part of the address - hosting dashboards keep them literally
+  while (v.length >= 2 && /^["'“‘]/.test(v) && /["'”’]$/.test(v)) v = v.slice(1, -1).trim()
+  return v
+}
+
+// A domain with no "name@" part - e.g. `TVK Complaints <yourdomain.in>` or just `yourdomain.in` - is a very common
+// way to fill this in once a domain has been added in Resend. Any name@ works on a verified domain, so complete it
+// as complaints@yourdomain.in (and say so at startup) instead of treating it as an error.
+const DOMAIN = '[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+'
+const DOMAIN_ONLY_RE = new RegExp(`^(?:(.*?)\\s*<\\s*(${DOMAIN})\\s*>|(${DOMAIN}))$`, 'i')
+
+function completeDomainOnly(value, fromName) {
+  const m = DOMAIN_ONLY_RE.exec(value)
+  if (!m) return { value }
+  const domain = (m[2] || m[3]).toLowerCase()
+  const name = (m[1] || '').trim() || (m[3] ? fromName : '') // a bare domain gets the default sender name
+  const address = `${domain === 'resend.dev' ? 'onboarding' : 'complaints'}@${domain}`
+  const full = name ? `${name} <${address}>` : address
+  return {
+    value: full,
+    note:
+      `RESEND_FROM only had the domain "${domain}", so the server is sending from ${address}. ` +
+      `To remove this note set RESEND_FROM to the full address, e.g. ${full}`,
+  }
+}
+
 export const env = {
   port: Number(process.env.PORT) || 4000,
   nodeEnv: process.env.NODE_ENV || 'development',
@@ -63,6 +98,14 @@ export const env = {
     const transport = requested === 'relay' ? 'relay' : 'resend'
     const fromName = process.env.MAIL_FROM_NAME || 'TVK Complaints'
     const resendApiKey = (process.env.RESEND_API_KEY || '').trim()
+    const rawFrom = process.env.RESEND_FROM || process.env.MAIL_FROM || ''
+    const cleanedFrom = rawFrom.trim() ? cleanSender(rawFrom) : ''
+    const completed = cleanedFrom ? completeDomainOnly(cleanedFrom, fromName) : { value: '' }
+    const resendFrom = cleanedFrom ? completed.value : `${fromName} <onboarding@resend.dev>`
+    const resendFromProblem = SENDER_RE.test(resendFrom)
+      ? ''
+      : `RESEND_FROM is not a valid sender address - the server received ${JSON.stringify(rawFrom)}. ` +
+        'It must look like TVK Complaints <complaints@yourdomain.com> (or just complaints@yourdomain.com), with no quotes around the whole value and no extra words.'
     const relayUrl = (process.env.MAIL_RELAY_URL || '').trim()
     const relaySecret = (process.env.MAIL_RELAY_SECRET || '').trim()
 
@@ -72,7 +115,9 @@ export const env = {
       // Resend. The default sender is Resend's TEST sender, which only delivers to the Resend
       // account's own address - set RESEND_FROM to an address on your verified domain.
       resendApiKey,
-      resendFrom: process.env.RESEND_FROM || process.env.MAIL_FROM || `${fromName} <onboarding@resend.dev>`,
+      resendFrom,
+      resendFromProblem, // non-empty = the sender value is unusable (email stays off until it is fixed)
+      resendFromNote: completed.note || '', // set when a domain-only value was completed (shown at startup)
       resendApiUrl: (process.env.RESEND_API_URL || 'https://api.resend.com').replace(/\/+$/, ''),
       resendTimeoutMs: Number(process.env.RESEND_TIMEOUT_MS) || 20000,
       // Optional Gmail relay
@@ -86,7 +131,7 @@ export const env = {
       enabled:
         transport === 'relay'
           ? Boolean(relayUrl && relaySecret && officeRecipients.length)
-          : Boolean(resendApiKey && officeRecipients.length),
+          : Boolean(resendApiKey && officeRecipients.length && !resendFromProblem),
       // Leftovers from the old SMTP setup - ignored, but the server mentions them at startup.
       legacySmtpSettings: Boolean(process.env.SMTP_USER || process.env.SMTP_PASS || requested === 'smtp'),
     }

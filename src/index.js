@@ -11,8 +11,11 @@ app.listen(env.port, () => {
       ? `Email notifications ON via ${mailer.via}: every complaint stage is sent to ${env.mail.to}`
       : env.mail.transport === 'relay'
         ? 'Email notifications OFF: with MAIL_TRANSPORT=relay set MAIL_RELAY_URL, MAIL_RELAY_SECRET and MAIL_TO to turn them on'
-        : 'Email notifications OFF: set RESEND_API_KEY and MAIL_TO to turn them on (see the README, "Email notifications")'
+        : env.mail.resendFromProblem && env.mail.resendApiKey
+          ? `Email notifications OFF: ${env.mail.resendFromProblem}`
+          : 'Email notifications OFF: set RESEND_API_KEY and MAIL_TO to turn them on (see the README, "Email notifications")'
   )
+  if (env.mail.transport === 'resend' && env.mail.resendFromNote) console.warn(`[mail] NOTE: ${env.mail.resendFromNote}`)
   if (env.mail.legacySmtpSettings) {
     console.warn(
       '[mail] SMTP_USER / SMTP_PASS / MAIL_TRANSPORT=smtp found - SMTP is no longer supported and those settings are ignored. ' +

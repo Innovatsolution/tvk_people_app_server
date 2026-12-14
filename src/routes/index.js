@@ -5,6 +5,7 @@ import complaintRoutes from './complaint.routes.js'
 import wardOfficerRoutes from './wardOfficer.routes.js'
 import dashboardRoutes from './dashboard.routes.js'
 import adminRoutes from './admin.routes.js'
+import locationRoutes from './location.routes.js'
 
 const router = Router()
 
@@ -16,5 +17,6 @@ router.use('/complaints', complaintRoutes)
 router.use('/ward-officer', wardOfficerRoutes)
 router.use('/dashboard', dashboardRoutes)
 router.use('/admin', adminRoutes)
+router.use('/', locationRoutes) // GET /places, GET /wards
 
 export default router

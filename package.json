@@ -15,7 +15,10 @@
     "test:mail": "node --test scripts/test-complaint-mail.js",
     "mail:check": "node scripts/check-mail.js",
     "test:relay": "node --test scripts/test-mail-relay.js",
-    "test:resend": "node --test scripts/test-mail-resend.js"
+    "test:resend": "node --test scripts/test-mail-resend.js",
+    "test:images": "node --test scripts/test-multi-image.js",
+    "seed:locations": "node scripts/seed-locations.js",
+    "test:locations": "node --test scripts/test-locations.js"
   },
   "dependencies": {
     "bcryptjs": "^2.4.3",

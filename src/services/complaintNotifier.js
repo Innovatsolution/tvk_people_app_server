@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { getBeforeImages, getAfterImages } from '../utils/imageProcessor.js'
 import { createMailer, explainMailError } from './mailer.js'
 
 // One entry per complaint stage. `short` goes in the subject line.
@@ -70,6 +71,8 @@ export function buildComplaintEmail({ complaint, requester, stage, previousStatu
     ['Subject', complaint.title || '—'],
   ]
   if (stage === 'rejected' && complaint.rejectReason) rows.push(['Rejection reason', complaint.rejectReason])
+  const completion = stage === 'completed' ? String(complaint.completionMessage || '').trim() : ''
+  if (completion) rows.push(['Completion message', completion])
 
   const description = complaint.description || '—'
 
@@ -80,6 +83,7 @@ export function buildComplaintEmail({ complaint, requester, stage, previousStatu
     '',
     'Complaint:',
     description,
+    ...(completion ? ['', 'Completion message:', completion] : []),
     '',
     `${actor} · ${formatIST(at)} (IST)`,
   ].join('\n')
@@ -101,13 +105,17 @@ export function buildComplaintEmail({ complaint, requester, stage, previousStatu
       <div style="font-size:12px;font-weight:700;color:#7a0f0f;margin-bottom:6px;">COMPLAINT</div>
       <div style="border:1px solid #d9be85;padding:12px;font-size:14px;line-height:1.5;white-space:pre-wrap;">${esc(description)}</div>
     </td></tr>
+    ${completion ? `<tr><td style="padding:12px 20px 6px;">
+      <div style="font-size:12px;font-weight:700;color:#155724;margin-bottom:6px;">COMPLETION MESSAGE</div>
+      <div style="border:1px solid #9fcf9f;background:#f1faf1;padding:12px;font-size:14px;line-height:1.5;white-space:pre-wrap;">${esc(completion)}</div>
+    </td></tr>` : ''}
     <tr><td style="padding:14px 20px 18px;font-size:12px;color:#7c6a4f;">${esc(actor)} · ${esc(formatIST(at))} (IST)<br>Photos, if any, are attached to this email.</td></tr>
   </table>
 </td></tr></table></body></html>`
 
   const attachments = [
-    photoAttachment(complaint.beforeImageBase64, `${id}-before`),
-    photoAttachment(complaint.afterImageBase64, `${id}-after`),
+    ...getBeforeImages(complaint).map((img, i, all) => photoAttachment(img, all.length > 1 ? `${id}-before-${i + 1}` : `${id}-before`)),
+    ...getAfterImages(complaint).map((img, i, all) => photoAttachment(img, all.length > 1 ? `${id}-after-${i + 1}` : `${id}-after`)),
   ].filter(Boolean)
 
   return { subject, text, html, attachments }
@@ -168,7 +176,8 @@ export function createComplaintNotifier({
         if (permanent || attempt >= retryDelaysMs.length) {
           const advice = explainMailError(err, mailer.config)
           const hint = advice ? ` ${advice}` : ''
-          log.error(`[mail] ${label} could not be sent to ${who} after ${attempt + 1} attempts: ${err?.message}.${hint}`)
+          const reason = String(err?.message ?? '').replace(/\.+$/, '')
+          log.error(`[mail] ${label} could not be sent to ${who} after ${attempt + 1} attempts: ${reason}.${hint}`)
           return false
         }
         await sleep(retryDelaysMs[attempt])
@@ -181,7 +190,7 @@ export function createComplaintNotifier({
       if (!mailer.enabled) {
         if (!warnedDisabled) {
           warnedDisabled = true
-          log.warn('[mail] Email notifications are OFF - set RESEND_API_KEY and MAIL_TO to turn them on.')
+          log.warn(`[mail] Email notifications are OFF - ${mailer.config?.resendFromProblem || 'set RESEND_API_KEY and MAIL_TO to turn them on.'}`)
         }
         return false
       }

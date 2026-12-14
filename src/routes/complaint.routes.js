@@ -9,6 +9,7 @@ import {
   getComplaint,
   createComplaintHandler,
   updateComplaintStatus,
+  submitFeedback,
 } from '../controllers/complaint.controller.js'
 
 const router = Router()
@@ -25,8 +26,18 @@ router.get(
 router.get('/:id', [param('id').notEmpty()], validate, getComplaint)
 
 router.post(
+  '/:id/feedback',
+  [param('id').notEmpty(), body('feedback').trim().notEmpty().withMessage('Please write your feedback').isLength({ max: 1000 }).withMessage('Feedback can be at most 1000 characters')],
+  validate,
+  submitFeedback
+)
+
+router.post(
   '/',
-  upload.single('beforeImage'),
+  upload.fields([
+    { name: 'beforeImage', maxCount: 1 }, // existing single-photo field (old app builds)
+    { name: 'beforeImages', maxCount: 5 }, // new: several photos
+  ]),
   [
     body('category').isIn(['road', 'light', 'water', 'waste', 'other']).withMessage('Choose a valid category'),
     body('title').trim().notEmpty().withMessage('Title is required'),
@@ -43,11 +54,15 @@ router.post(
 router.patch(
   '/:id/status',
   requireAdmin,
-  upload.single('afterImage'),
+  upload.fields([
+    { name: 'afterImage', maxCount: 1 }, // existing single-photo field
+    { name: 'afterImages', maxCount: 5 }, // new: several photos
+  ]),
   [
     param('id').notEmpty(),
     body('status').isIn(['accepted', 'rejected', 'pending', 'completed']).withMessage('Choose a valid status'),
     body('rejectReason').optional().trim(),
+    body('completionMessage').optional().trim().isLength({ max: 1000 }).withMessage('Message can be at most 1000 characters'),
   ],
   validate,
   updateComplaintStatus
